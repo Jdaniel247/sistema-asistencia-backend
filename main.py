@@ -1,8 +1,8 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from datetime import datetime
-from zoneinfo import ZoneInfo  # <-- Agrega esta línea nueva
+from zoneinfo import ZoneInfo
 import psycopg2
 import os
 from dotenv import load_dotenv
@@ -28,10 +28,13 @@ def inicio():
 
 
 # ==========================================
-# DASHBOARD VISUAL INTERACTIVO (CON FORMULARIOS)
+# DASHBOARD VISUAL CON FILTROS DE MES Y CARGO
 # ==========================================
 @app.get("/dashboard", response_class=HTMLResponse)
-def ver_dashboard():
+def ver_dashboard(
+    mes: int = Query(default=None),
+    cargo: str = Query(default=None)
+):
     if not DATABASE_URL:
         return "<h1>Error: Base de datos no configurada</h1>"
 
@@ -39,16 +42,32 @@ def ver_dashboard():
         conexion = psycopg2.connect(DATABASE_URL)
         cursor = conexion.cursor()
 
-        # 1. Traer asistencias combinadas con empleados
-        cursor.execute("""
+        # Base de la consulta SQL uniendo asistencia y empleados
+        consulta_sql = """
             SELECT a.fecha, a.hora_marcaje, a.tipo, e.cedula, e.nombre_completo, e.cargo
             FROM asistencia a
             LEFT JOIN empleados e ON a.cedula_empleado = e.cedula
-            ORDER BY a.fecha DESC, a.hora_marcaje DESC;
-        """)
+            WHERE 1=1
+        """
+        parametros = []
+
+        # Filtrar por Mes si el usuario lo selecciona
+        if mes:
+            consulta_sql += " AND EXTRACT(MONTH FROM a.fecha) = %s"
+            parametros.append(mes)
+
+        # Filtrar por Cargo/Trabajo si el usuario lo selecciona
+        if cargo and cargo != "Todos":
+            consulta_sql += " AND e.cargo = %s"
+            parametros.append(cargo)
+
+        # Ordenar por lo más reciente
+        consulta_sql += " ORDER BY a.fecha DESC, a.hora_marcaje DESC;"
+        
+        cursor.execute(consulta_sql, tuple(parametros))
         asistencias = cursor.fetchall()
 
-        # 2. Total empleados
+        # Contadores para las tarjetas informativas
         cursor.execute("SELECT COUNT(*) FROM empleados;")
         total_empleados = cursor.fetchone()[0]
 
@@ -58,7 +77,7 @@ def ver_dashboard():
     except Exception as e:
         return f"<h1>Error al conectar a la base de datos: {str(e)}</h1>"
 
-    # Construir filas de la tabla
+    # Construir filas de la tabla dinámicamente
     filas_asistencia = ""
     for reg in asistencias:
         fecha = reg[0]
@@ -66,7 +85,7 @@ def ver_dashboard():
         tipo = reg[2].upper()
         cedula = reg[3] if reg[3] else "No registrado"
         nombre = reg[4] if reg[4] else f"Desconocido ({cedula})"
-        cargo = reg[5] if reg[5] else "Sin cargo"
+        cargo_emp = reg[5] if reg[5] else "Sin cargo"
 
         color_tipo = "bg-green-100 text-green-800" if tipo == "ENTRADA" else "bg-orange-100 text-orange-800"
 
@@ -75,7 +94,7 @@ def ver_dashboard():
             <td class="p-3 text-sm text-gray-700 font-medium">{nombre}</td>
             <td class="p-3 text-sm text-gray-600">{cedula}</td>
             <td class="p-3 text-sm text-gray-600">
-                <span class="px-2 py-1 text-xs font-semibold bg-indigo-50 text-indigo-600 rounded-md">{cargo}</span>
+                <span class="px-2 py-1 text-xs font-semibold bg-indigo-50 text-indigo-600 rounded-md">{cargo_emp}</span>
             </td>
             <td class="p-3 text-sm text-gray-600">{fecha}</td>
             <td class="p-3 text-sm text-gray-600 font-mono">{hora}</td>
@@ -86,7 +105,21 @@ def ver_dashboard():
         """
 
     if not filas_asistencia:
-        filas_asistencia = '<tr><td colspan="6" class="p-8 text-center text-gray-500">No hay marcajes registrados. Usa el simulador de arriba.</td></tr>'
+        filas_asistencia = '<tr><td colspan="6" class="p-8 text-center text-gray-500">No se encontraron marcajes con los filtros seleccionados.</td></tr>'
+
+    # Listado de meses para el menú desplegable
+    meses_opciones = ""
+    nombres_meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+    for i, name in enumerate(nombres_meses, 1):
+        selected = "selected" if mes == i else ""
+        meses_opciones += f'<option value="{i}" {selected}>{name}</option>'
+
+    # Lista de cargos para mantener la selección visual
+    cargos_lista = ["Todos", "Docente", "Obrero", "Madre Cocinera", "Administrativo", "Vigilante"]
+    cargos_opciones = ""
+    for c in cargos_lista:
+        selected = "selected" if cargo == c else ""
+        cargos_opciones += f'<option value="{c}" {selected}>{c}</option>'
 
     html_content = f"""
     <!DOCTYPE html>
@@ -109,7 +142,6 @@ def ver_dashboard():
         <main class="max-w-7xl mx-auto p-4 md:p-8">
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-                
                 <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
                     <h2 class="text-lg font-bold text-gray-700 mb-4">👥 Registrar Nuevo Personal</h2>
                     <form id="formEmpleado" class="space-y-3">
@@ -158,30 +190,34 @@ def ver_dashboard():
                         </form>
                     </div>
                 </div>
-
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 flex items-center justify-between">
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-6">
+                <h3 class="text-sm font-bold text-gray-600 uppercase mb-3">🔍 Filtrar Reporte Mensual por Trabajo</h3>
+                <form method="GET" action="/dashboard" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                     <div>
-                        <p class="text-sm font-medium text-gray-500 uppercase">Personal Registrado</p>
-                        <p class="text-2xl font-bold text-gray-800">{total_empleados}</p>
+                        <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Seleccionar Mes</label>
+                        <select name="mes" class="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white">
+                            <option value="">-- Todos los Meses --</option>
+                            {meses_opciones}
+                        </select>
                     </div>
-                    <div class="p-3 bg-indigo-50 text-indigo-600 rounded-lg text-xl">👥</div>
-                </div>
-                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 flex items-center justify-between">
                     <div>
-                        <p class="text-sm font-medium text-gray-500 uppercase">Total Marcajes Registrados</p>
-                        <p class="text-2xl font-bold text-gray-800">{len(asistencias)}</p>
+                        <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Filtrar por Trabajo (Cargo)</label>
+                        <select name="cargo" class="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white">
+                            {cargos_opciones}
+                        </select>
                     </div>
-                    <div class="p-3 bg-emerald-50 text-emerald-600 rounded-lg text-xl">📝</div>
-                </div>
+                    <div>
+                        <button type="submit" class="w-full bg-slate-700 hover:bg-slate-800 text-white font-semibold p-2 rounded-lg text-sm transition">Aplicar Filtros</button>
+                    </div>
+                </form>
             </div>
 
             <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                 <div class="p-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                    <h2 class="font-bold text-gray-700 text-lg">📋 Registro de Entradas y Salidas en Tiempo Real</h2>
-                    <button onclick="window.location.reload()" class="text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition">🔄 Actualizar Tabla</button>
+                    <h2 class="font-bold text-gray-700 text-lg">📋 Registro de Entradas y Salidas</h2>
+                    <a href="/dashboard" class="text-sm font-semibold text-indigo-600 hover:text-indigo-800 transition">Resetear Filtros</a>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left border-collapse">
@@ -205,7 +241,6 @@ def ver_dashboard():
         </main>
 
         <script>
-            // Guardar Empleado
             document.getElementById('formEmpleado').addEventListener('submit', async (e) => {{
                 e.preventDefault();
                 const cedula = document.getElementById('empCedula').value;
@@ -226,7 +261,6 @@ def ver_dashboard():
                 }}
             }});
 
-            // Guardar Asistencia (Simulador)
             document.getElementById('formAsistencia').addEventListener('submit', async (e) => {{
                 e.preventDefault();
                 const cedula = document.getElementById('asistCedula').value;
@@ -284,7 +318,6 @@ def registrar_asistencia(datos: AsistenciaPayload):
         conexion = psycopg2.connect(DATABASE_URL)
         cursor = conexion.cursor()
         
-        # OBLIGAMOS A PYTHON A USAR LA HORA DE VENEZUELA
         zona_ve = ZoneInfo("America/Caracas")
         ahora = datetime.now(zona_ve)
         
