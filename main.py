@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from datetime import datetime
+from zoneinfo import ZoneInfo  # <-- Agrega esta línea nueva
 import psycopg2
 import os
 from dotenv import load_dotenv
@@ -282,7 +283,11 @@ def registrar_asistencia(datos: AsistenciaPayload):
     try:
         conexion = psycopg2.connect(DATABASE_URL)
         cursor = conexion.cursor()
-        ahora = datetime.now()
+        
+        # OBLIGAMOS A PYTHON A USAR LA HORA DE VENEZUELA
+        zona_ve = ZoneInfo("America/Caracas")
+        ahora = datetime.now(zona_ve)
+        
         consulta_sql = """
             INSERT INTO asistencia (cedula_empleado, fecha, hora_marcaje, tipo) 
             VALUES (%s, %s, %s, %s)
