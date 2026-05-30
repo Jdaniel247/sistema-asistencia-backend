@@ -28,10 +28,11 @@ def inicio():
 
 
 # ==========================================
-# DASHBOARD VISUAL CON FILTROS DE MES Y CARGO
+# DASHBOARD VISUAL CON BUSCADOR INTELIGENTE
 # ==========================================
 @app.get("/dashboard", response_class=HTMLResponse)
 def ver_dashboard(
+    buscar: str = Query(default=None),
     mes: int = Query(default=None),
     cargo: str = Query(default=None)
 ):
@@ -51,12 +52,18 @@ def ver_dashboard(
         """
         parametros = []
 
-        # Filtrar por Mes si el usuario lo selecciona
+        # FILTRO DE BÚSQUEDA (Por cédula o nombre)
+        if buscar:
+            consulta_sql += " AND (e.cedula = %s OR e.nombre_completo ILIKE %s)"
+            parametros.append(buscar)
+            parametros.append(f"%{buscar}%") # El ILIKE con % permite buscar coincidencias parciales
+
+        # Filtrar por Mes
         if mes:
             consulta_sql += " AND EXTRACT(MONTH FROM a.fecha) = %s"
             parametros.append(mes)
 
-        # Filtrar por Cargo/Trabajo si el usuario lo selecciona
+        # Filtrar por Cargo/Trabajo
         if cargo and cargo != "Todos":
             consulta_sql += " AND e.cargo = %s"
             parametros.append(cargo)
@@ -81,7 +88,8 @@ def ver_dashboard(
     filas_asistencia = ""
     for reg in asistencias:
         fecha = reg[0]
-        hora = reg[1].strftime('%H:%M:%S') if reg[1] else "--:--:--"
+        # Formato de 12 horas AM/PM corregido
+        hora = reg[1].strftime('%I:%M:%S %p') if reg[1] else "--:--:--"
         tipo = reg[2].upper()
         cedula = reg[3] if reg[3] else "No registrado"
         nombre = reg[4] if reg[4] else f"Desconocido ({cedula})"
@@ -192,9 +200,13 @@ def ver_dashboard(
                 </div>
             </div>
 
-            <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-6">
-                <h3 class="text-sm font-bold text-gray-600 uppercase mb-3">🔍 Filtrar Reporte Mensual por Trabajo</h3>
-                <form method="GET" action="/dashboard" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 mb-6">
+                <h3 class="text-sm font-bold text-gray-600 uppercase mb-3">🔍 Filtro de Asistencia y Auditoría Rápida</h3>
+                <form method="GET" action="/dashboard" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Buscar por Cédula o Nombre</label>
+                        <input type="text" name="buscar" value="{buscar if buscar else ''}" placeholder="Ej: 11128681 o Blanca" class="w-full p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-slate-500 outline-none">
+                    </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Seleccionar Mes</label>
                         <select name="mes" class="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white">
@@ -203,7 +215,7 @@ def ver_dashboard(
                         </select>
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Filtrar por Trabajo (Cargo)</label>
+                        <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Filtrar por Trabajo</label>
                         <select name="cargo" class="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white">
                             {cargos_opciones}
                         </select>
